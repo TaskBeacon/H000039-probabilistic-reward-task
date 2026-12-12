@@ -25,7 +25,7 @@ Use this checklist after the web port is created.
 ## Data Checks
 
 - [ ] Reduced rows are one row per logical trial
-- [ ] Reduced rows preserve the local top-level fields: `trial_kind`, `practice`, `practice_index`, `condition_id`, `stimulus_type`, `rich_stimulus`, `reward_due`, `reward_role`, `response_key`, `response_raw_key`, `response_correct`, `choice_timeout`, `choice_forced`, `choice_rt`, `reward_delivered`, `reward_delta`, `total_score`, `pending_before`, `pending_after`, `correct_key`
+- [ ] Verify 2 practice and 300 experimental rows. Reduced rows preserve the local top-level fields: `trial_kind`, `practice`, `practice_index`, `condition_id`, `stimulus_type`, `rich_stimulus`, `reward_due`, `reward_role`, `response_key`, `response_raw_key`, `response_correct`, `choice_timeout`, `choice_forced`, `choice_rt`, `reward_delivered`, `reward_delta`, `total_score`, `pending_before`, `pending_after`, `correct_key`
 - [ ] `trial_id` stays monotonic for the scored trials
 - [ ] `block_id`, `block_idx`, `trial_idx`, and `condition` match the local trial metadata
 - [ ] `reward_due` and `reward_delta` match the deferred-reward logic
@@ -42,4 +42,4 @@ Use this checklist after the web port is created.
 
 - Do not shorten block or trial counts for this task unless you are intentionally creating a separate preview variant.
 - Hardware trigger codes are retained in config for provenance, but the browser runtime does not emit serial triggers.
-- The canonical mouth line stimulus relies on the shared `psyflow-web` line renderer.
+- The canonical mouth line stimulus relies on the shared `psyflow-web` rectangle renderer. Verify widths 41 and 47, height 4, center (0, −30).

@@ -7,5 +7,7 @@ The default browser config keeps `voice_enabled: false`, so the task runs with
 text-only instructions unless the config is intentionally changed later.
 
 The face outline, eyes, and mouth stimuli are rendered from PsychoPy-style
-`circle` and `line` primitives in `config/config.yaml`, so no other media files
+`circle` and `rect` primitives in `config/config.yaml`, so no other media files
 are required for the current implementation.
+
+The bundled voice file predates the current instructions and remains unused. The visual instructions resolve the assigned keys for each session.

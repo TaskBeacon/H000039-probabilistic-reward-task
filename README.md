@@ -18,6 +18,16 @@ This HTML companion mirrors the canonical local `T000039-probabilistic-reward-ta
 
 The browser port preserves the local reward logic: one stimulus type is rich and receives three times as many reward opportunities as the lean stimulus, missed reward opportunities remain pending until the next correct response to the same stimulus type, and the cumulative score starts at 0.
 
+### Trial records and analysis
+
+A full session exports 302 rows. The first two have `practice=true` and zero points. Filter these out for analysis. The three experimental blocks each contain 50 short and 50 long flashes. The face is drawn with circles and a filled white bar centered at (0, −30) with a width of 41 or 47 px and height of 4 px. Calibrate physical size, refresh rate and viewing distance on the target display.
+
+- `subject_id`, `run_mode`, `counterbalance_id`, `short_key`, `long_key` and `rich_stimulus` identify the assignment. Subject ID modulo 4 selects F/J for even and J/F for odd IDs. Remainders 0 and 1 assign short as rich. Remainders 2 and 3 assign long as rich.
+- `trial_index` is zero-based within a block. `trial_idx` is one-based. `schedule_seed` is the configured block seed plus 10007 times the zero-based block index. Both platforms follow the original desktop shuffle and sampling sequence.
+- The response window starts at mouth offset. A timeout leaves `response_key`, `response_correct` and `choice_rt` (seconds) missing and sets `choice_timeout=true`. No key is imputed. Exclude historical rows with `choice_timeout=true` from choice analysis, even when they contain a key.
+- `reward_due` marks a scheduled opportunity. An incorrect or omitted response defers that opportunity to the next correct response for the same stimulus within the same block. Each correct trial can redeem at most one. Check `pending_before`, `pending_after`, `reward_delivered`, `reward_delta` and `total_score`. Unredeemed opportunities expire at the block boundary. The cumulative score persists.
+- Accuracy uses valid experimental responses. The signal-detection helper computes half natural-log ratios with a 0.5 correction in each of four cells. Bias compares rich versus lean responses and discriminability compares correct versus incorrect responses. Both are missing when a stimulus has no valid observations. Omission counts are reported separately. This task uses points and does not measure a clinical diagnosis.
+
 ## 2. Task Flow
 
 ### Block-Level Flow
@@ -27,10 +37,10 @@ The browser port preserves the local reward logic: one stimulus type is rich and
 | Load Config | Load `config/config.yaml` and build the shared stimulus bank. |
 | Collect Subject Info | The shared runner collects a three-digit `subject_id`. |
 | Counterbalance | `subject_id mod 4` assigns the short/long key order and rich-stimulus mapping. |
-| Show Instructions | Present the Chinese instruction text and optional instruction voice asset. |
+| Show Instructions | Present the Chinese instructions with the current response mapping. |
 | Practice | Run two practice trials with correctness-only feedback. |
 | Experimental Blocks | Run three blocks of 100 trials with 30 rich and 10 lean reward opportunities per block. |
-| Rest Breaks | Show a fixed 30-second break after each block. |
+| Rest Breaks | Show a 30-second break between adjacent blocks. |
 | Final Summary | Show the final cumulative score and export data through the shared runner. |
 
 ### Trial-Level Flow
@@ -41,7 +51,7 @@ The browser port preserves the local reward logic: one stimulus type is rich and
 | Face Preview | Show the face outline and eyes for 500 ms. |
 | Mouth Flash | Flash the short or long mouth for 100 ms. |
 | Response Window | Keep the face visible while collecting a response for up to 2.5 s. |
-| Outcome Feedback | Practice trials show `正确` / `错误`; experimental trials show reward feedback only when a reward is delivered, otherwise a neutral fixation. |
+| Outcome Feedback | Practice trials show `正确` / `错误` / `未作答`; experimental trials show reward feedback only when a reward is delivered, otherwise a neutral fixation. |
 | ITI | Show a short fixation for 500 ms before the next trial. |
 
 ### Controller Logic
@@ -68,11 +78,11 @@ All settings are defined in `config/config.yaml`.
 | Stimulus ID | Purpose |
 |---|---|
 | `instruction_text` | Chinese task instructions. |
-| `instruction_text_voice.mp3` | Canonical instruction voice asset preserved for parity. |
+| `instruction_text_voice.mp3` | Archived prior wording, unused in the current visual protocol. |
 | `fixation` | Central fixation cross. |
 | `face_outline` | Cartoon face outline. |
 | `eye_left` / `eye_right` | Eyes shown during preview and response screens. |
-| `mouth_short` / `mouth_long` | Line stimuli for the short/long mouth flash. |
+| `mouth_short` / `mouth_long` | White horizontal bars, 41 or 47 px wide. |
 | `practice_feedback_correct` / `practice_feedback_incorrect` | Practice-only correctness feedback. |
 | `reward_feedback` | Reward feedback with the running score. |
 | `block_break` | Fixed-duration rest screen between blocks. |
@@ -108,7 +118,7 @@ All settings are defined in `config/config.yaml`.
 |---|---|
 | `task.save_path` | Browser output target handled by the shared runner. |
 | `task.voice_enabled` | Kept `false` by default so the task remains text-only. |
-| Runtime renderer | The shared `psyflow-web` runtime renders PsychoPy-style line stimuli and wrapped Chinese text. |
+| Runtime renderer | The shared `psyflow-web` runtime renders PsychoPy-style rectangles and wrapped Chinese text. |
 
 ## 4. Methods
 

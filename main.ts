@@ -32,15 +32,6 @@ const TASK_DESCRIPTION =
 
 type TaskSettingsView = TaskSettings & Record<string, unknown>;
 
-type ConditionGenerationConfig = {
-  stimulus_types?: StimulusType[];
-  rich_reward_trials?: number;
-  lean_reward_trials?: number;
-  counterbalance_policy?: string;
-  no_response_policy?: string;
-  practice_trials?: number;
-};
-
 async function loadConfig() {
   const configUrl = new URL("./config/config.yaml", import.meta.url);
   const response = await fetch(configUrl);
@@ -65,14 +56,16 @@ function createInstructionTrial(stimBank: StimBank, settings: TaskSettingsView):
     block_id: "instructions",
     trial_index: -1,
     condition: "instructions"
-  });
+  }).excludeFromReduced();
   const shortKeyLabel = String(settings.short_key_label ?? settings.short_key ?? "f").toUpperCase();
   const longKeyLabel = String(settings.long_key_label ?? settings.long_key ?? "j").toUpperCase();
   const unit = trial.unit("instruction_text").addStim(
     stimBank.get_and_format("instruction_text", {
       short_key: shortKeyLabel,
       long_key: longKeyLabel,
-      reward_win: Number(settings.reward_win ?? 5)
+      reward_win: Number(settings.reward_win),
+      deadline: Number(settings.response_duration),
+      practice_trials: Number(settings.practice_trials)
     })
   );
   if (stimBank.has("instruction_text_voice")) {
@@ -113,7 +106,7 @@ function createBlockBreakTrial(
     block_id: blockId,
     trial_index: blockIdx,
     condition: "block_break"
-  });
+  }).excludeFromReduced();
   let loggedSummary = false;
   const unit = trial.unit("block_break").addStim((_snapshot: TrialSnapshot, runtime: RuntimeView) => {
     if (!loggedSummary) {
@@ -121,11 +114,7 @@ function createBlockBreakTrial(
         .getReducedRows()
         .filter((row) => String(row.block_id ?? "") === blockId && !Boolean(row.practice ?? false));
       const summary = compute_signal_detection_metrics(blockRows, richStimulus);
-      console.log(
-        `[prt] block=${blockNum} reward=${summary.reward_total} ` +
-          `log_b=${summary.log_b.toFixed(3)} log_d=${summary.log_d.toFixed(3)} ` +
-          `acc=${(summary.accuracy * 100).toFixed(1)}%`
-      );
+      console.log("[prt] block", blockNum, summary);
       loggedSummary = true;
     }
     return stimBank.get_and_format("block_break", {
@@ -163,7 +152,7 @@ function createGoodbyeTrial(
     block_id: "summary",
     trial_index: totalTrials,
     condition: "good_bye"
-  });
+  }).excludeFromReduced();
   const unit = trial.unit("good_bye").addStim((_snapshot: TrialSnapshot, _runtime: RuntimeView) =>
     stimBank.get_and_format("good_bye", {
       total_score: rewardTracker.peek()
@@ -203,36 +192,29 @@ function createPracticeConditions(practiceTrials: number, richStimulus: Stimulus
 
 function buildTrials(
   settings: TaskSettingsView,
-  stimBank: StimBank,
-  conditionGeneration: ConditionGenerationConfig,
-  rewardTracker: RewardTracker
+  stimBank: StimBank
 ): CompiledTrial[] {
   reset_trial_counter();
 
   const subjectId = coerceSubjectId(settings.subject_id);
-  const balance = resolve_counterbalance(subjectId);
-  settings.short_key = balance.short_key;
-  settings.long_key = balance.long_key;
-  settings.rich_stimulus = balance.rich_stimulus;
-  settings.counterbalance_id = balance.counterbalance_id;
+  const rewardTracker = new RewardTracker();
+  const shortKey = String(settings.short_key);
+  const longKey = String(settings.long_key);
+  if (settings.counterbalance_policy !== "subject_id_mod_4" || shortKey === longKey ||
+      !settings.key_list.includes(shortKey) || !settings.key_list.includes(longKey)) {
+    throw new Error("Invalid PRT counterbalance policy or key mapping");
+  }
+  const balance = resolve_counterbalance(subjectId, shortKey, longKey);
+  settings = Object.assign(Object.create(settings), balance);
   settings.short_key_label = balance.short_key.toUpperCase();
   settings.long_key_label = balance.long_key.toUpperCase();
 
   const totalBlocks = Math.max(1, Number(settings.total_blocks ?? 1));
   const trialsPerBlock = Math.max(1, Number(settings.trials_per_block ?? settings.trial_per_block ?? 1));
   const totalTrials = Math.max(1, Number(settings.total_trials ?? totalBlocks * trialsPerBlock));
-  const practiceTrials = Math.max(
-    0,
-    Number(conditionGeneration.practice_trials ?? settings.practice_trials ?? 2)
-  );
-  const richRewardTrials = Math.max(
-    0,
-    Number(conditionGeneration.rich_reward_trials ?? settings.rich_reward_trials ?? 30)
-  );
-  const leanRewardTrials = Math.max(
-    0,
-    Number(conditionGeneration.lean_reward_trials ?? settings.lean_reward_trials ?? 10)
-  );
+  const practiceTrials = Number(settings.practice_trials);
+  const richRewardTrials = Number(settings.rich_reward_trials);
+  const leanRewardTrials = Number(settings.lean_reward_trials);
   const richStimulus = normalize_stimulus_type(settings.rich_stimulus ?? "short");
   const breakDuration = Number(settings.block_break_duration ?? 30.0);
   const trials: CompiledTrial[] = [];
@@ -263,7 +245,6 @@ function buildTrials(
 
   for (let blockIdx = 0; blockIdx < totalBlocks; blockIdx += 1) {
     const blockId = `block_${blockIdx}`;
-    rewardTracker.begin_block();
 
     const blockSeedRaw = (settings.block_seed as Array<number | null> | undefined)?.[blockIdx];
     const blockSeed =
@@ -293,7 +274,7 @@ function buildTrials(
       trials.push(trial.build());
     }
 
-    trials.push(
+    if (blockIdx + 1 < totalBlocks) trials.push(
       createBlockBreakTrial(
         stimBank,
         blockId,
@@ -314,18 +295,10 @@ export async function main(root: HTMLElement): Promise<unknown> {
   const parsed = await loadConfig();
   const settings = TaskSettings.from_dict(parsed.task_config) as TaskSettingsView;
   const settingsView = settings as TaskSettingsView;
-  const conditionGeneration = (parsed.raw.condition_generation ?? {}) as ConditionGenerationConfig;
-
   settingsView.triggers = parsed.trigger_config;
-  settingsView.no_response_policy = String(conditionGeneration.no_response_policy ?? "random");
-  settingsView.practice_trials = Number(conditionGeneration.practice_trials ?? settingsView.practice_trials ?? 2);
-  settingsView.rich_reward_trials = Number(conditionGeneration.rich_reward_trials ?? settingsView.rich_reward_trials ?? 30);
-  settingsView.lean_reward_trials = Number(conditionGeneration.lean_reward_trials ?? settingsView.lean_reward_trials ?? 10);
-  settingsView.initial_score = 0;
 
   const subInfo = new SubInfo(parsed.subform_config);
   const stimBank = new StimBank(parsed.stim_config);
-  const rewardTracker = new RewardTracker(0);
 
   if (Boolean(settingsView.voice_enabled)) {
     const voiceName =
@@ -346,7 +319,7 @@ export async function main(root: HTMLElement): Promise<unknown> {
     settings,
     subInfo,
     stimBank,
-    buildTrials: () => buildTrials(settingsView, stimBank, conditionGeneration, rewardTracker)
+    buildTrials: () => buildTrials(settingsView, stimBank)
   });
 }
 

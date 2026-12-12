@@ -13,7 +13,7 @@ Web companion task: `H000039-probabilistic-reward-task`
 | Condition set | `prt` | same | Single condition label expanded into a full reward schedule. |
 | Trial order | fixation -> face preview -> mouth flash -> response -> feedback -> ITI | same | The implemented stage order must not drift. |
 | Response mapping | keys `f` and `j`, counterbalanced by subject id | same | The browser runtime must treat the same keys as valid choice keys. |
-| Reward rule | rich/lean stimulus gets 30/10 reward opportunities per block | same | Missed opportunities remain pending until a correct response of the same stimulus type. |
+| Reward rule | rich/lean stimulus gets 30/10 reward opportunities per block | same | Missed opportunities remain pending until a correct response of the same stimulus type within the block. |
 | Score semantics | Running score starts at 0 and accumulates reward deltas | same | Keep the feedback text and final score aligned with the local task. |
 | Instruction meaning | Chinese instruction text with 2 practice trials | same | Text lives in `config/config.yaml`. |
 | Reduced data meaning | One logical trial per reduced row | same | Keep the top-level fields aligned with the local analysis contract. |
@@ -25,11 +25,11 @@ Web companion task: `H000039-probabilistic-reward-task`
 | Shell | PsychoPy desktop window | psyflow-web browser runtime | Platform-specific shell behavior is expected. |
 | Fullscreen | Desktop window control | Shared web runner / preview shell | The browser companion can remain windowed for review. |
 | Cursor | PsychoPy cursor behavior | Browser cursor policy | The shared runner owns cursor handling. |
-| Hardware triggers | Serial trigger driver | Trigger map kept as config metadata | The browser runtime currently does not emit serial triggers. |
-| Random backend | Python `random` in the local runtime | Browser-native seeded RNG and runtime fallback selection | Determinism is preserved, but the implementation lives in TS. |
-| Save path | `./outputs/human` | `./outputs/html` | Browser output is downloaded or previewed, not written like the desktop task. |
+| Hardware triggers | Mock by default | Trial events recorded as metadata | The browser runtime currently does not emit serial triggers. |
+| Random backend | Python `random` in the local runtime | PsyFlow PythonRandom and sampling without replacement | Determinism is preserved, but the implementation lives in TS. |
+| Save path | `./outputs/human` | `./outputs/human` (metadata only) | Browser output is downloaded or previewed, not written like the desktop task. |
 | Voice playback | Local MP3 asset is preserved but disabled in config | Browser speech synthesis stays disabled by config | Keeps the browser companion text-only unless the task is intentionally reconfigured. |
-| Line renderer | PsychoPy line stimulus | Shared runtime `line` renderer | The task repo assumes the shared `psyflow-web` renderer supports line geometry. |
+| Line renderer | PsychoPy rect | Shared runtime `rect` renderer | Both bars have height 4 px and widths of 41 or 47 px. |
 
 ## Keep In Task Repo
 
@@ -52,7 +52,7 @@ Web companion task: `H000039-probabilistic-reward-task`
 - keyboard handling
 - countdown helper
 - generic browser result export UI
-- line-stimulus rendering and wrapped Chinese text support
+- rectangle rendering and wrapped Chinese text support
 
 ## Review Questions
 

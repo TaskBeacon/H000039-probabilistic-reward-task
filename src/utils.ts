@@ -1,3 +1,5 @@
+import { PythonRandom } from "psyflow-web";
+
 export type StimulusType = "short" | "long";
 export type RewardRole = "rich" | "lean" | "none" | "practice";
 
@@ -30,51 +32,30 @@ export type PRTTrialSummary = {
   rich_incorrect: number;
   lean_correct: number;
   lean_incorrect: number;
-  accuracy: number;
+  accuracy: number | null;
+  n_valid: number;
+  n_timeouts: number;
   reward_total: number;
-  log_b: number;
-  log_d: number;
+  log_b: number | null;
+  log_d: number | null;
 };
 
-function makeSeededRandom(seed: number): () => number {
-  let value = seed >>> 0;
-  return () => {
-    value = (value + 0x6d2b79f5) >>> 0;
-    let t = Math.imul(value ^ (value >>> 15), 1 | value);
-    t ^= t + Math.imul(t ^ (t >>> 7), 61 | t);
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
-}
-
-function shuffle<T>(items: T[], rng: () => number): T[] {
-  const out = [...items];
-  for (let index = out.length - 1; index > 0; index -= 1) {
-    const swapIndex = Math.floor(rng() * (index + 1));
-    [out[index], out[swapIndex]] = [out[swapIndex], out[index]];
+// Match Python random.sample, keeping the original desktop schedule.
+function sampleIndices(indices: number[], count: number, rng: PythonRandom): Set<number> {
+  const selected = new Set<number>();
+  const poolLimit = 21 + (count > 5 ? 4 ** Math.ceil(Math.log(3 * count) / Math.log(4)) : 0);
+  if (indices.length <= poolLimit) {
+    const pool = [...indices];
+    for (let i = 0; i < count; i++) {
+      const j = rng.randBelow(pool.length);
+      selected.add(pool[j]);
+      const last = pool.pop()!;
+      if (j < pool.length) pool[j] = last;
+    }
+  } else {
+    while (selected.size < count) selected.add(indices[rng.randBelow(indices.length)]);
   }
-  return out;
-}
-
-function sampleWithoutReplacement<T>(items: T[], count: number, rng: () => number): T[] {
-  if (count <= 0 || items.length === 0) {
-    return [];
-  }
-  if (count >= items.length) {
-    return shuffle(items, rng);
-  }
-  return shuffle(items, rng).slice(0, count);
-}
-
-function normalizeNumber(value: unknown, fallback: number): number {
-  const parsed = Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-}
-
-function clonePending(state: Record<StimulusType, number>): Record<StimulusType, number> {
-  return {
-    short: Number(state.short ?? 0),
-    long: Number(state.long ?? 0)
-  };
+  return selected;
 }
 
 function formatConditionId(stimulusType: StimulusType, richStimulus: StimulusType, rewardDue: boolean): string {
@@ -104,10 +85,10 @@ export function build_condition_id(
   );
 }
 
-export function resolve_counterbalance(subject_id: number): CounterbalanceAssignment {
+export function resolve_counterbalance(subject_id: number, shortKey = "f", longKey = "j"): CounterbalanceAssignment {
   const code = Number(subject_id) % 4;
-  const short_key = code === 0 || code === 2 ? "f" : "j";
-  const long_key = code === 0 || code === 2 ? "j" : "f";
+  const short_key = code % 2 ? longKey : shortKey;
+  const long_key = code % 2 ? shortKey : longKey;
   const rich_stimulus = code === 0 || code === 1 ? "short" : "long";
   return {
     short_key,
@@ -121,23 +102,6 @@ export function get_correct_key(stimulusType: unknown, short_key: string, long_k
   return normalize_stimulus_type(stimulusType) === "short" ? short_key : long_key;
 }
 
-export function get_fallback_response_key(
-  policy: string,
-  short_key: string,
-  long_key: string,
-  rng?: () => number
-): string {
-  const normalized = String(policy ?? "").trim().toLowerCase();
-  if (normalized === "short" || normalized === "left" || normalized === "f") {
-    return short_key;
-  }
-  if (normalized === "long" || normalized === "right" || normalized === "j") {
-    return long_key;
-  }
-  const draw = rng ? rng() : Math.random();
-  return draw < 0.5 ? short_key : long_key;
-}
-
 export function generate_prt_schedule(options: {
   block_idx: number;
   n_trials: number;
@@ -146,28 +110,26 @@ export function generate_prt_schedule(options: {
   rich_reward_trials: number;
   lean_reward_trials: number;
 }): PRTScheduleRow[] {
-  const trialCount = Math.max(0, Math.floor(Number(options.n_trials ?? 0)));
-  if (trialCount === 0) {
-    return [];
+  const trialCount = options.n_trials;
+  if (!Number.isInteger(trialCount) || trialCount <= 0 || trialCount % 2 !== 0) {
+    throw new Error("PRT blocks require a positive even number of trials.");
   }
-  if (trialCount % 2 !== 0) {
-    throw new Error("PRT blocks require an even number of trials so short/long counts stay balanced.");
+  const { rich_reward_trials: richCount, lean_reward_trials: leanCount } = options;
+  if (!Number.isInteger(richCount) || !Number.isInteger(leanCount) ||
+      leanCount < 0 || richCount < leanCount || richCount > trialCount / 2) {
+    throw new Error("Invalid rich/lean reward quotas for block size");
   }
-
   const richStimulus = normalize_stimulus_type(options.rich_stimulus);
   const leanStimulus = richStimulus === "short" ? "long" : "short";
-  const rng = makeSeededRandom(normalizeNumber(options.seed, 0) + Number(options.block_idx ?? 0) * 10007);
-  const stimuli = shuffle(
-    [...new Array(trialCount / 2).fill(richStimulus), ...new Array(trialCount / 2).fill(leanStimulus)],
-    rng
-  );
-
+  const rng = new PythonRandom(options.seed + options.block_idx * 10007);
+  const stimuli = rng.shuffle<StimulusType>([
+    ...new Array(trialCount / 2).fill(richStimulus),
+    ...new Array(trialCount / 2).fill(leanStimulus)
+  ]);
   const richIndices = stimuli.flatMap((stimulus, index) => (stimulus === richStimulus ? [index] : []));
   const leanIndices = stimuli.flatMap((stimulus, index) => (stimulus === leanStimulus ? [index] : []));
-  const richSampleCount = Math.min(Math.max(0, Math.floor(Number(options.rich_reward_trials ?? 0))), richIndices.length);
-  const leanSampleCount = Math.min(Math.max(0, Math.floor(Number(options.lean_reward_trials ?? 0))), leanIndices.length);
-  const richDue = new Set(sampleWithoutReplacement(richIndices, richSampleCount, rng));
-  const leanDue = new Set(sampleWithoutReplacement(leanIndices, leanSampleCount, rng));
+  const richDue = sampleIndices(richIndices, richCount, rng);
+  const leanDue = sampleIndices(leanIndices, leanCount, rng);
 
   return stimuli.map((stimulusType, zeroBasedIdx) => {
     const rewardDue = richDue.has(zeroBasedIdx) || leanDue.has(zeroBasedIdx);
@@ -184,97 +146,37 @@ export function generate_prt_schedule(options: {
 }
 
 export class RewardTracker {
-  private score: number;
-  private pendingRewards: Record<StimulusType, number>;
-  private blockRewardDue: Record<StimulusType, number>;
-  private blockRewardDelivered: Record<StimulusType, number>;
-
-  constructor(initialReward = 0) {
-    this.score = Number.isFinite(initialReward) ? Number(initialReward) : 0;
-    this.pendingRewards = { short: 0, long: 0 };
-    this.blockRewardDue = { short: 0, long: 0 };
-    this.blockRewardDelivered = { short: 0, long: 0 };
-  }
+  private pending: Record<StimulusType, number> = { short: 0, long: 0 };
+  private score = 0;
 
   peek(): number {
     return this.score;
   }
 
   begin_block(): void {
-    this.pendingRewards = { short: 0, long: 0 };
-    this.blockRewardDue = { short: 0, long: 0 };
-    this.blockRewardDelivered = { short: 0, long: 0 };
-  }
-
-  preview_trial(options: {
-    stimulus_type: unknown;
-    reward_due: boolean;
-    is_correct: boolean;
-    reward_win: number;
-    reward_loss: number;
-  }): RewardOutcome {
-    return this.simulate_trial(this.pendingRewards, options, false).outcome;
+    this.pending = { short: 0, long: 0 };
   }
 
   update_trial(options: {
-    stimulus_type: unknown;
+    stimulus_type: StimulusType;
     reward_due: boolean;
     is_correct: boolean;
     reward_win: number;
     reward_loss: number;
   }): RewardOutcome {
-    const simulated = this.simulate_trial(this.pendingRewards, options, true);
-    this.pendingRewards = simulated.next_pending;
-    this.score = simulated.outcome.total_score;
-    return simulated.outcome;
-  }
-
-  private simulate_trial(
-    pendingState: Record<StimulusType, number>,
-    options: {
-      stimulus_type: unknown;
-      reward_due: boolean;
-      is_correct: boolean;
-      reward_win: number;
-      reward_loss: number;
-    },
-    commit: boolean
-  ): {
-    outcome: RewardOutcome;
-    next_pending: Record<StimulusType, number>;
-  } {
-    const stimulusType = normalize_stimulus_type(options.stimulus_type);
-    const nextPending = clonePending(pendingState);
-    const pendingBefore = Number(nextPending[stimulusType] ?? 0);
-
-    if (options.reward_due) {
-      nextPending[stimulusType] = pendingBefore + 1;
-      if (commit) {
-        this.blockRewardDue[stimulusType] += 1;
-      }
-    }
-
-    let rewardDelivered = false;
-    let rewardDelta = Number(options.reward_loss) || 0;
-    if (options.is_correct && nextPending[stimulusType] > 0) {
-      nextPending[stimulusType] -= 1;
-      rewardDelivered = true;
-      rewardDelta = Number(options.reward_win) || 0;
-      if (commit) {
-        this.blockRewardDelivered[stimulusType] += 1;
-      }
-    }
-
-    const totalScore = this.score + rewardDelta;
+    const stimulus = options.stimulus_type;
+    const before = this.pending[stimulus];
+    if (options.reward_due) this.pending[stimulus] += 1;
+    const delivered = options.is_correct && this.pending[stimulus] > 0;
+    if (delivered) this.pending[stimulus] -= 1;
+    const delta = delivered ? options.reward_win : options.reward_loss;
+    this.score += delta;
     return {
-      outcome: {
-        reward_delivered: rewardDelivered,
-        reward_delta: rewardDelta,
-        total_score: totalScore,
-        pending_before: pendingBefore,
-        pending_after: Number(nextPending[stimulusType] ?? 0)
-      },
-      next_pending: nextPending
+      reward_delivered: delivered,
+      reward_delta: delta,
+      total_score: this.score,
+      pending_before: before,
+      pending_after: this.pending[stimulus]
     };
   }
 }
@@ -285,7 +187,7 @@ export function compute_signal_detection_metrics(
 ): PRTTrialSummary {
   const rich = normalize_stimulus_type(rich_stimulus);
   const lean = rich === "short" ? "long" : "short";
-  const list = [...trials];
+  const list = trials.filter(row => !row.practice);
 
   const count = (stimulus: StimulusType, correct: boolean): number =>
     list.filter(
@@ -299,9 +201,10 @@ export function compute_signal_detection_metrics(
   const richIncorrect = count(rich, false);
   const leanCorrect = count(lean, true);
   const leanIncorrect = count(lean, false);
-  const total = Math.max(1, list.length);
+  const valid = richCorrect + leanCorrect + richIncorrect + leanIncorrect;
+  const both = richCorrect + richIncorrect > 0 && leanCorrect + leanIncorrect > 0;
   const rewardTotal = list.reduce((sum, trial) => sum + Number(trial.reward_delta ?? 0), 0);
-  const accuracy = list.reduce((sum, trial) => sum + (Boolean(trial.response_correct ?? false) ? 1 : 0), 0) / total;
+  const accuracy = valid ? (richCorrect + leanCorrect) / valid : null;
 
   const log_b = 0.5 * Math.log(
     ((richCorrect + 0.5) / (richIncorrect + 0.5)) * ((leanIncorrect + 0.5) / (leanCorrect + 0.5))
@@ -317,8 +220,10 @@ export function compute_signal_detection_metrics(
     lean_incorrect: leanIncorrect,
     accuracy,
     reward_total: rewardTotal,
-    log_b,
-    log_d
+    n_valid: valid,
+    n_timeouts: list.length - valid,
+    log_b: both ? log_b : null,
+    log_d: both ? log_d : null
   };
 }
 
@@ -328,7 +233,6 @@ export default {
   compute_signal_detection_metrics,
   generate_prt_schedule,
   get_correct_key,
-  get_fallback_response_key,
   normalize_stimulus_type,
   resolve_counterbalance
 };
